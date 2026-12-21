@@ -177,7 +177,11 @@ print(results)
 
 library(dplyr)
 
-weighted_prices %>%
+# DK1 vs DK2 price comparison. Needs prices_wide from Final Script.R (one row per
+# hour). Previously used weighted_prices, which no longer has DK1/DK2 columns
+# (renamed DK1_P/DK2_P) and has one row per sector-hour, so hours would be
+# counted once per sector.
+prices_wide %>%
   summarise(
     equal_hours = sum(DK1 == DK2, na.rm = TRUE),
     total_hours = sum(!is.na(DK1) & !is.na(DK2)),
@@ -185,7 +189,7 @@ weighted_prices %>%
   )
 
 
-weighted_prices %>%
+prices_wide %>%
   summarise(
     mean_spread = mean(abs(DK1 - DK2), na.rm = TRUE),
     p95_spread  = quantile(abs(DK1 - DK2), 0.95, na.rm = TRUE),

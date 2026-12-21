@@ -3,6 +3,16 @@
 # data/ folder as working directory; see README.md.
 setwd(here::here("data"))
 # ------------------------------------------------------------------------------
+# ── Run switches ──────────────────────────────────────────────────────────────
+# Both are slow. When FALSE, the saved thesis results in data/ are loaded instead.
+#   RUN_AR_GRID:   recompute Anderson-Rubin confidence sets (Part Four).
+#                  Otherwise loads data/ar_with_estimates.rds.
+#   RUN_POWER_SIM: rerun the power simulations (Part Eight; takes many hours).
+#                  Otherwise loads data/power_results_*_1.rds.
+# Set them in the session before sourcing (e.g. from run_all.R) to override.
+if (!exists("RUN_AR_GRID"))   RUN_AR_GRID   <- FALSE
+if (!exists("RUN_POWER_SIM")) RUN_POWER_SIM <- FALSE
+# ------------------------------------------------------------------------------
 # IV INSTRUMENT FINAL VERSION:
 fixest::setFixest_notes(FALSE)
 
@@ -380,7 +390,7 @@ IV_model_het_DK10_W <- feols(
   log_consumption ~ Temp_c + log_gas + log_coal + log_carbon |
     fe_hour + fe_month + fe_dow |
     log_P_c ~ Wind_c,
-  data = consumption_panel, cluster = ~ fe_week  split = ~ DK36_en
+  data = consumption_panel, cluster = ~ fe_week, split = ~ DK36_en
 )
 
 
@@ -871,31 +881,38 @@ run_split_ar <- function(price_var, wind_var, temp_var, weight_label) {
   })
 }
 
-ar_split_c    <- run_split_ar("log_P_c",    "Wind_c",    "Temp_c",    "Consumption")
-ar_split_emp  <- run_split_ar("log_P_emp",  "Wind_emp",  "Temp_emp",  "Employment")
-ar_split_firm <- run_split_ar("log_P_firm", "Wind_firm", "Temp_firm", "Firm count")
+if (RUN_AR_GRID) {
+  # Recompute the AR confidence sets from scratch (slow: about 65,000 regressions).
+  ar_split_c    <- run_split_ar("log_P_c",    "Wind_c",    "Temp_c",    "Consumption")
+  ar_split_emp  <- run_split_ar("log_P_emp",  "Wind_emp",  "Temp_emp",  "Employment")
+  ar_split_firm <- run_split_ar("log_P_firm", "Wind_firm", "Temp_firm", "Firm count")
 
-ar_split_all <- bind_rows(ar_split_c, ar_split_emp, ar_split_firm)
+  ar_split_all <- bind_rows(ar_split_c, ar_split_emp, ar_split_firm)
 
-# Merge with feols point estimates from results 
-results_clean <- results %>%
-  mutate(sector = as.character(sector)) %>%
-  select(sector, weight, estimate, se)
+  # Merge with feols point estimates from results
+  results_clean <- results %>%
+    mutate(sector = as.character(sector)) %>%
+    select(sector, weight, estimate, se)
 
-ar_with_estimates <- ar_split_all %>%
-  left_join(
-    results_clean,
-    by = c("industry" = "sector", "weight" = "weight")
-  ) %>%
-  mutate(
-    Inside_CS  = !AR_Empty & estimate >= AR_Lower & estimate <= AR_Upper,
-    Wald_Lower = estimate - 1.96 * se,
-    Wald_Upper = estimate + 1.96 * se,
-    Wald_Width = 2 * 1.96 * se,
-    AR_vs_Wald = ifelse(!AR_Empty & Wald_Width > 0, AR_Width / Wald_Width, NA_real_)
-  )
-
-ar_with_estimates <- readRDS("ar_with_estimates.rds")
+  ar_with_estimates <- ar_split_all %>%
+    left_join(
+      results_clean,
+      by = c("industry" = "sector", "weight" = "weight")
+    ) %>%
+    mutate(
+      Inside_CS  = !AR_Empty & estimate >= AR_Lower & estimate <= AR_Upper,
+      Wald_Lower = estimate - 1.96 * se,
+      Wald_Upper = estimate + 1.96 * se,
+      Wald_Width = 2 * 1.96 * se,
+      AR_vs_Wald = ifelse(!AR_Empty & Wald_Width > 0, AR_Width / Wald_Width, NA_real_)
+    )
+  # Saved under a new name so the thesis file is not overwritten.
+  saveRDS(ar_with_estimates, "ar_with_estimates_rerun.rds")
+} else {
+  # Load the AR results saved for the thesis.
+  # (Previously the script computed them and then overwrote them with this file.)
+  ar_with_estimates <- readRDS("ar_with_estimates.rds")
+}
 
 # ── 1.3 AR Reporting ───────────────────────────────────────────────────────####
 print(
@@ -1171,7 +1188,33 @@ acf(wind, lag.max = 72, main = "Wind Forecast Autocorrelation")
 
 
 # ── Export ─────────────────────────────────────────────────────────────────####
+# table_wide was previously only created in Visuals.R, so this export failed
+# in a fresh session. Same definition as Visuals.R (Table 7).
+table_wide <- sens_corrected_all %>%
+  select(Industry, Weight, t_OLS, t_cluster, Partial_R2, Critical_kd) %>%
+  pivot_wider(
+    names_from  = Weight,
+    values_from = c(t_OLS, t_cluster, Partial_R2, Critical_kd),
+    names_sep   = "_"
+  ) %>%
+  arrange(Industry) %>%
+  select(
+    Industry,
+    `t_OLS (Cons)`        = t_OLS_Consumption,
+    `t_cluster (Cons)`    = t_cluster_Consumption,
+    `Partial R² (Cons)`   = Partial_R2_Consumption,
+    `Critical k (Cons)`   = Critical_kd_Consumption,
+    `t_OLS (Emp)`         = t_OLS_Employment,
+    `t_cluster (Emp)`     = t_cluster_Employment,
+    `Partial R² (Emp)`    = Partial_R2_Employment,
+    `Critical k (Emp)`    = Critical_kd_Employment,
+    `t_OLS (Firm)`        = `t_OLS_Firm count`,
+    `t_cluster (Firm)`    = `t_cluster_Firm count`,
+    `Partial R² (Firm)`   = `Partial_R2_Firm count`,
+    `Critical k (Firm)`   = `Critical_kd_Firm count`
+  )
 
+dir.create("tables", showWarnings = FALSE)
 write_xlsx(
   list("Sensitivity Results" = as.data.frame(table_wide)),
   path = "tables/sensitivity_results_wide.xlsx"
@@ -1980,7 +2023,9 @@ run_power_by_gran <- function(power_inputs, df_panel,
 # ── Compute artificial effects  ────────────────────────────────────────────####
 # ── Extract observed first-stage coefficients per sector and granularity 
 
-extract_first_stage <- function(model, granularity) {
+# (Renamed from extract_first_stage: that name is already used in Part Two with
+#  different arguments, and redefining it broke later calls such as APPENDIX SCRIPT.R.)
+extract_fs_power <- function(model, granularity) {
   purrr::map_dfr(seq_along(names(model)), function(i) {
     m      <- model[[i]]
     sector <- names(model)[i]
@@ -1998,23 +2043,23 @@ extract_first_stage <- function(model, granularity) {
 
 # ── Consumption weights ───────────────────────────────────────────────────────
 fs_inputs_c <- bind_rows(
-  extract_first_stage(IV_model_het_DK10_W, "DK36"),
-  extract_first_stage(IV_DK19_agg_c,       "DK19"),
-  extract_first_stage(IV_DK10_agg_c,       "DK10")
+  extract_fs_power(IV_model_het_DK10_W, "DK36"),
+  extract_fs_power(IV_DK19_agg_c,       "DK19"),
+  extract_fs_power(IV_DK10_agg_c,       "DK10")
 )
 
 # ── Employment weights ────────────────────────────────────────────────────────
 fs_inputs_emp <- bind_rows(
-  extract_first_stage(IV_model_het_Emp_w,  "DK36"),
-  extract_first_stage(IV_DK19_agg_emp,     "DK19"),
-  extract_first_stage(IV_DK10_agg_emp,     "DK10")
+  extract_fs_power(IV_model_het_Emp_w,  "DK36"),
+  extract_fs_power(IV_DK19_agg_emp,     "DK19"),
+  extract_fs_power(IV_DK10_agg_emp,     "DK10")
 )
 
 # ── Firm-count weights ────────────────────────────────────────────────────────
 fs_inputs_firm <- bind_rows(
-  extract_first_stage(IV_model_het_firm_w, "DK36"),
-  extract_first_stage(IV_DK19_agg_firm,    "DK19"),
-  extract_first_stage(IV_DK10_agg_firm,    "DK10")
+  extract_fs_power(IV_model_het_firm_w, "DK36"),
+  extract_fs_power(IV_DK19_agg_firm,    "DK19"),
+  extract_fs_power(IV_DK10_agg_firm,    "DK10")
 )
 
 # ── Literature-anchored effect grid ───────────────────────────────────────────
@@ -2039,44 +2084,45 @@ power_inputs_firm <- build_power_inputs(fs_inputs_firm, effect_grid)
 
 
 # ── Simulation  ────────────────────────────────────────────────────────────####
-power_results_c <- run_power_by_gran(
-  power_inputs = power_inputs_c,
-  df_panel = consumption_panel,
-  endog_var = "log_P_c",
-  instrument_var = "Wind_c",
-  temp_var  = "Temp_c",
-  weight_name = "consumption_weight"
-)
+# Only runs when RUN_POWER_SIM = TRUE (takes many hours; checkpoints are written
+# to data/power_sim_checkpoints/ so an interrupted run can resume).
+# A rerun saves to *_rerun.rds so the thesis results are not overwritten.
+if (RUN_POWER_SIM) {
+  power_results_c <- run_power_by_gran(
+    power_inputs = power_inputs_c,
+    df_panel = consumption_panel,
+    endog_var = "log_P_c",
+    instrument_var = "Wind_c",
+    temp_var  = "Temp_c",
+    weight_name = "consumption_weight"
+  )
+  saveRDS(power_results_c, "power_results_c_rerun.rds")
 
-saveRDS(power_results_c, "power_results_c_1.rds")
+  power_results_emp <- run_power_by_gran(
+    power_inputs = power_inputs_emp,
+    df_panel = consumption_panel,
+    endog_var = "log_P_emp",
+    instrument_var = "Wind_emp",
+    temp_var = "Temp_emp",
+    weight_name = "employment_weight"
+  )
+  saveRDS(power_results_emp, "power_results_emp_rerun.rds")
 
-power_results_emp <- run_power_by_gran(
-  power_inputs = power_inputs_emp,
-  df_panel = consumption_panel,
-  endog_var = "log_P_emp",
-  instrument_var = "Wind_emp",
-  temp_var = "Temp_emp",
-  weight_name = "employment_weight"
-)
-
-saveRDS(power_results_emp, "power_results_emp_1.rds")
-
-power_results_firm <- run_power_by_gran(
-  power_inputs = power_inputs_firm,
-  df_panel = consumption_panel,
-  endog_var = "log_P_firm",
-  instrument_var = "Wind_firm",
-  temp_var = "Temp_firm",
-  weight_name = "firm_weight"
-)
-
-saveRDS(power_results_firm, "power_results_firm_1.rds")
-
-
-# ── Load pre-computed simulations ──────────────────────────────────────────####
-power_results_c    <- readRDS("power_results_c_1.rds")
-power_results_emp  <- readRDS("power_results_emp_1.rds")
-power_results_firm <- readRDS("power_results_firm_1.rds")
+  power_results_firm <- run_power_by_gran(
+    power_inputs = power_inputs_firm,
+    df_panel = consumption_panel,
+    endog_var = "log_P_firm",
+    instrument_var = "Wind_firm",
+    temp_var = "Temp_firm",
+    weight_name = "firm_weight"
+  )
+  saveRDS(power_results_firm, "power_results_firm_rerun.rds")
+} else {
+  # ── Load pre-computed simulations (thesis results) ───────────────────────####
+  power_results_c    <- readRDS("power_results_c_1.rds")
+  power_results_emp  <- readRDS("power_results_emp_1.rds")
+  power_results_firm <- readRDS("power_results_firm_1.rds")
+}
 # ── Power analysis summaries ───────────────────────────────────────────────####
 power_analysis_c    <- analyze_iv_power_simulation_sector(power_results_c)
 power_analysis_emp  <- analyze_iv_power_simulation_sector(power_results_emp)

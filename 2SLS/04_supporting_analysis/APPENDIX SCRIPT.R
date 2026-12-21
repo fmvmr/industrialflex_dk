@@ -187,6 +187,12 @@ print(fs_sector, n = Inf)
 
 
 #### APPENDIX 3 - NEGATIVE SPOT PRICES ──────────────────────────────────────#####
+# Hours where both bidding zones have negative prices.
+# (Definition taken from archive/iv_script_versions/IV instrument 5.0.R; it was
+#  not defined anywhere in the current scripts.)
+weighted_prices_low <- weighted_prices %>%
+  filter(DK1_P < 0 & DK2_P < 0)
+
 weighted_prices_low %>%
   summarise(
     N_hours        = n_distinct(TimeUTC),
@@ -509,6 +515,27 @@ cat("Total missing sector-hours: ", format(total_missing,  big.mark = ","), "\n"
 cat("Missing share:              ", missing_pct, "%\n")
 
 # Missing wind
+# Hours with a missing wind forecast in either zone, counted by month, hour and day.
+# (Taken from archive/iv_script_versions/IV instrument 5.0.R; these objects were
+#  not defined anywhere in the current scripts.)
+missing_times <- consumption_panel %>%
+  filter(is.na(Wind_DK1) | is.na(Wind_DK2)) %>%
+  distinct(TimeUTC, fe_hour)
+
+missing_by_month <- missing_times %>%
+  mutate(month = as.Date(format(TimeUTC, "%Y-%m-01"))) %>%
+  count(month) %>%
+  arrange(month)
+
+missing_by_hour <- missing_times %>%
+  count(fe_hour) %>%
+  arrange(fe_hour)
+
+missing_by_day <- missing_times %>%
+  mutate(date = as.Date(TimeUTC)) %>%
+  count(date) %>%
+  arrange(date)
+
 p1 <- ggplot(missing_by_month, aes(x = month, y = n)) +
   geom_col(fill = "#2C6E9E", width = 25) +
   labs(
@@ -936,6 +963,20 @@ if (nrow(eco_merged) >= 5 && !is.null(eco_cor)) {
 
 
 #### APPENDIX 12 - Dis-aggregated power curves  ─────────────────────────────####
+# Plot styling shared with Visuals.R (same values). Defined here so this
+# appendix also runs when Visuals.R has not been run first.
+if (!exists("pal_gran"))   pal_gran   <- c(DK10 = "#2166ac", DK19 = "#f4a582", DK36 = "#ca0020")
+if (!exists("shape_gran")) shape_gran <- c(DK10 = 16, DK19 = 17, DK36 = 15)
+if (!exists("th_pow")) {
+  th_pow <- theme_minimal(base_size = 11) +
+    theme(
+      legend.position = "bottom",
+      panel.grid.minor = element_blank(),
+      strip.text = element_text(face = "bold", size = 10),
+      panel.spacing = unit(1.25, "lines")
+    )
+}
+
 p_curves_all <- power_all %>%
   arrange(weight, granularity, sector, true_effect) %>%
   ggplot(aes(x = true_effect, y = power, group = interaction(sector, weight))) +

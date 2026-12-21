@@ -27,6 +27,13 @@ IV_model_het_DK10_W_lag <- feols(
 )
 
 # Compare
+# Helpers (same as APPENDIX SCRIPT.R, Appendix 5). Defined here so this script
+# does not depend on the appendix having been run first. Note: Final Script.R
+# has a different clean_sector() that takes a model, not names.
+get_iv_coef  <- function(m) coef(m)["fit_log_P_c"]
+get_iv_se    <- function(m) se(m)["fit_log_P_c"]
+clean_sector <- function(x) sub(".*sample: ", "", x)
+
 mods_base <- IV_model_het_DK10_W
 mods_lag  <- IV_model_het_DK10_W_lag
 

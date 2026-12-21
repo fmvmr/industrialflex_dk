@@ -3,6 +3,20 @@
 # data/ folder as working directory; see README.md.
 setwd(here::here("data"))
 # ------------------------------------------------------------------------------
+# ── Required inputs ───────────────────────────────────────────────────────────
+# This script needs two objects that are NOT created by any script in the repo:
+#   system_wind  - a table with column wind_var_MWh (P5-P95 range of system wind)
+#   sector_means - with columns DK36_en, mean_C_MWh, mean_P
+#                  (Final Script.R creates a different sector_means, with
+#                   P_mean_sector / Q_mean_sector, so it cannot be reused as is)
+# Their exact definitions must be confirmed with the authors. Until then the
+# script stops here with a clear message instead of failing halfway.
+if (!exists("system_wind") ||
+    !all(c("mean_C_MWh", "mean_P") %in% names(get0("sector_means", ifnotfound = list())))) {
+  stop("Flexibillityband.R: 'system_wind' and/or 'sector_means' (with mean_C_MWh, mean_P) ",
+       "are not defined. See the note at the top of this script.")
+}
+
 # ── Implied price variation with level first stage ────────────────────────────
 pi_fs_level   <- -0.026425
 price_variation_EUR <- abs(system_wind$wind_var_MWh * pi_fs_level)

@@ -324,7 +324,9 @@ fe_wind <- feols(Wind_c  ~ Temp_c + log_gas + log_coal + log_carbon | fe_hour + 
 
 
 
-panel_fs <- panel_clean %>% 
+# (was panel_clean, which is not defined anywhere; the residuals above are
+#  computed on panel_fs, so they line up row for row with panel_fs)
+panel_fs <- panel_fs %>%
   mutate(
     resid_logP = as.numeric(residuals(fe_logP),na.rm = TRUE),
     resid_wind = as.numeric(residuals(fe_wind),na.rm = TRUE)
